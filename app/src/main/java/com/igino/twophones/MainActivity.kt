@@ -347,7 +347,6 @@ class MainActivity : AppCompatActivity() {
                 broadcast("VOICE_START:${chunks.size};")
                 chunks.forEachIndexed { index, chunk -> broadcast("VOICE_CHUNK:$index:$chunk;") }
                 broadcast("VOICE_END;")
-                runOnUiThread { Toast.makeText(this, "🎤 Messaggio vocale inviato", Toast.LENGTH_SHORT).show() }
             } catch (e: Exception) {
                 runOnUiThread { Toast.makeText(this, "Invio vocale fallito", Toast.LENGTH_SHORT).show() }
             }
@@ -369,7 +368,6 @@ class MainActivity : AppCompatActivity() {
                 prepare()
                 start()
             }
-            Toast.makeText(this, "🎤 Messaggio vocale", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Messaggio vocale non riproducibile", Toast.LENGTH_SHORT).show()
         }
