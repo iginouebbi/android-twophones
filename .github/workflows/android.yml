@@ -1,0 +1,77 @@
+name: Android debug APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle 9.6.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Install Android SDK 36
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
+
+      # The repository has no binary files yet: gradle-wrapper.jar and the
+      # .webp launcher icons are still only in the local project folder.
+      # Generate plain PNG icons here (CI only, nothing is committed) so the
+      # resource linker finds @mipmap/ic_launcher and ic_launcher_round.
+      - name: Generate placeholder launcher icons if missing
+        run: |
+          python3 - <<'PY'
+          import os, struct, zlib
+
+          def png(path, size, rgb=(33, 150, 243)):
+              raw = b''.join(b'\x00' + bytes(rgb) * size for _ in range(size))
+              def chunk(tag, data):
+                  c = struct.pack('>I', len(data)) + tag + data
+                  return c + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+              data = (b'\x89PNG\r\n\x1a\n'
+                      + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0))
+                      + chunk(b'IDAT', zlib.compress(raw))
+                      + chunk(b'IEND', b''))
+              with open(path, 'wb') as f:
+                  f.write(data)
+
+          sizes = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
+          for density, size in sizes.items():
+              folder = f'app/src/main/res/mipmap-{density}'
+              os.makedirs(folder, exist_ok=True)
+              for name in ('ic_launcher', 'ic_launcher_round'):
+                  if not any(os.path.exists(f'{folder}/{name}.{ext}') for ext in ('webp', 'png', 'xml')):
+                      png(f'{folder}/{name}.png', size)
+          print('icons ready')
+          PY
+
+      - name: Build debug APK
+        run: |
+          set -o pipefail
+          gradle assembleDebug --console=plain 2>&1 | tee build.log
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: two-phones-build-log
+          path: build.log
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: two-phones-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
