@@ -64,7 +64,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var bottomBar: View
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var navView: NavigationView
-    private lateinit var btnHamburger: ImageButton
+    private lateinit var btnMainMenu: Button
     private val connectedThreads = Collections.synchronizedList(mutableListOf<ThreadInterface>())
     private var serverThread: AcceptThread? = null
 
@@ -140,7 +140,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         mainLayout = findViewById(R.id.gameArea); bottomBar = findViewById(R.id.bottomBar); drawerLayout = findViewById(R.id.drawerLayout)
-        navView = findViewById(R.id.navView); btnHamburger = findViewById(R.id.btnHamburger)
+        navView = findViewById(R.id.navView); btnMainMenu = findViewById(R.id.btnMainMenu)
         
         if (isTV) mainLayout.setBackgroundColor(Color.BLACK) else mainLayout.setBackgroundColor(Color.WHITE)
 
@@ -157,11 +157,12 @@ class MainActivity : AppCompatActivity() {
                 } 
             }
         })
-        drawerLayout.openDrawer(Gravity.LEFT)
-        
-        btnHamburger.setOnClickListener { 
-            if (currentGame == "Scacchi") setupChessControls()
-            drawerLayout.openDrawer(Gravity.LEFT) 
+        drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, Gravity.LEFT)
+        showMainMenuButton()
+
+        btnMainMenu.setOnClickListener {
+            setupNavigationDrawer()
+            drawerLayout.openDrawer(Gravity.LEFT)
         }
         findViewById<Button>(R.id.btnExit).setOnClickListener { finishAndRemoveTask(); exitProcess(0) }
 
@@ -179,9 +180,6 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 if (drawerLayout.isDrawerOpen(Gravity.LEFT)) {
                     drawerLayout.closeDrawer(Gravity.LEFT)
-                } else if (currentGame != "Scacchi") {
-                    setupNavigationDrawer()
-                    drawerLayout.openDrawer(Gravity.LEFT)
                 }
             }
         })
@@ -190,10 +188,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (drawerLayout.isDrawerOpen(Gravity.LEFT)) return super.onKeyDown(keyCode, event)
+        if (btnMainMenu.hasFocus() && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)) {
+            return super.onKeyDown(keyCode, event)
+        }
         if (currentGame == "Scacchi") {
             if (keyCode == 185) {
-                setupChessControls()
-                drawerLayout.openDrawer(Gravity.LEFT)
+                btnMainMenu.requestFocus()
                 return true
             }
             when (keyCode) {
@@ -228,11 +228,9 @@ class MainActivity : AppCompatActivity() {
     private fun returnToMainMenu() { 
         runOnUiThread { 
             currentGame = null; isChessSameScreen = false; clearAllGameViews(); setupNavigationDrawer()
-            val isTV = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-            btnHamburger.visibility = if (isTV) View.GONE else View.VISIBLE
-            btnHamburger.isFocusable = !isTV; btnHamburger.isFocusableInTouchMode = !isTV
-            drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
-            drawerLayout.openDrawer(Gravity.LEFT) 
+            showMainMenuButton()
+            drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, Gravity.LEFT)
+            drawerLayout.closeDrawers()
         } 
     }
     private fun shareChessGame() { val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date()); val cnt = "Partita Scacchi - $ts\n\n" + chessMoves.joinToString("\n"); val intent = Intent().apply { action = Intent.ACTION_SEND; putExtra(Intent.EXTRA_TEXT, cnt); type = "text/plain" }; startActivity(Intent.createChooser(intent, "Condividi...")); returnToMainMenu() }
@@ -251,33 +249,48 @@ class MainActivity : AppCompatActivity() {
         val name = "${prefix}_$ts.txt"; val cnt = "Partita Scacchi - $ts\n\n" + chessMoves.joinToString("\n"); try { val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS); if (!dir.exists()) dir.mkdirs(); val f = java.io.File(dir, name); f.writeText(cnt); android.media.MediaScannerConnection.scanFile(this, arrayOf(f.absolutePath), null, null); Toast.makeText(this, "Salvata in Download", Toast.LENGTH_SHORT).show() } catch (e: Exception) { try { java.io.File(getExternalFilesDir(null), name).writeText(cnt) } catch (e2: Exception) {} }
     }
 
+    private fun showMainMenuButton() {
+        btnMainMenu.visibility = View.VISIBLE
+        btnMainMenu.isFocusable = true
+        btnMainMenu.isFocusableInTouchMode = true
+        btnMainMenu.bringToFront()
+    }
+
     private fun setupNavigationDrawer() {
-        val isTV = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-        btnHamburger.visibility = if (isTV) View.GONE else View.VISIBLE
-        navView.visibility = View.VISIBLE; val menu = navView.menu; menu.clear()
+        showMainMenuButton()
+        navView.visibility = View.VISIBLE
+        val menu = navView.menu
+        menu.clear()
 
+        val gc = menu.addSubMenu("Collegamento")
+        gc.add("2 Giocatori (Bluetooth)").setOnMenuItemClickListener { isSinglePlayer = false; isWifiMode = false; drawerLayout.closeDrawers(); setupBluetooth(); updateUIForRole(); true }
+        gc.add("2 Giocatori (LAN)").setOnMenuItemClickListener { isSinglePlayer = false; isWifiMode = true; drawerLayout.closeDrawers(); if (wifiServerThread == null) { wifiServerThread = WifiServerThread(); wifiServerThread?.start() }; startLanDiscovery(); updateUIForRole(); true }
+
+        val gg = menu.addSubMenu("Giochi")
+        listOf("Navi", "Scacchi").forEach { name -> gg.add(name).setOnMenuItemClickListener { drawerLayout.closeDrawers(); if (isSinglePlayer) { when (name) { "Navi" -> startNaviGame(); "Scacchi" -> startChessGame(true) } } else broadcast("GAME_REQ:$name;"); true } }
+
+        val sg = menu.addSubMenu("Scacchi")
         if (currentGame == "Scacchi") {
-            setupChessControls()
-            return
-        } else {
-            val gc = menu.addSubMenu("Collegamento")
-
-            gc.add("2 Giocatori (Bluetooth)").setOnMenuItemClickListener { isSinglePlayer = false; isWifiMode = false; drawerLayout.closeDrawers(); setupBluetooth(); updateUIForRole(); true }
-            gc.add("2 Giocatori (LAN)").setOnMenuItemClickListener { isSinglePlayer = false; isWifiMode = true; drawerLayout.closeDrawers(); if (wifiServerThread == null) { wifiServerThread = WifiServerThread(); wifiServerThread?.start() }; startLanDiscovery(); updateUIForRole(); true }
-            val gg = menu.addSubMenu("Giochi")
-            listOf("Navi", "Scacchi").forEach { name -> gg.add(name).setOnMenuItemClickListener { drawerLayout.closeDrawers(); if (isSinglePlayer) { when (name) { "Navi" -> startNaviGame(); "Scacchi" -> startChessGame(true) } } else broadcast("GAME_REQ:$name;"); true } }
-            val sg = menu.addSubMenu("Scacchi")
-            sg.add("Giocatore Singolo").setOnMenuItemClickListener { isSinglePlayer = true; isServer = true; isChessSameScreen = false; playerColor = "WHITE"; drawerLayout.closeDrawers(); startChessGame(true); updateUIForRole(); true }
-            sg.add("2 Giocatori (Stesso Schermo)").setOnMenuItemClickListener { isSinglePlayer = false; isServer = true; isChessSameScreen = true; playerColor = "WHITE"; drawerLayout.closeDrawers(); startChessGame(true); updateUIForRole(); true }
+            sg.add("<< INDIETRO (Schermata principale)").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("BACK"); true }
+            sg.add("RICOMINCIA PARTITA").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("RICOMINCIA"); true }
+            sg.add("CARICA PARTITA").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("CARICA"); true }
+            sg.add("SALVA PARTITA").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("SALVA"); true }
+            sg.add("REPLAY MOSSE").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("REPLAY"); true }
+            sg.add("ESCI DAL GIOCO").setOnMenuItemClickListener { finishAndRemoveTask(); exitProcess(0) }
         }
+        sg.add("Giocatore Singolo").setOnMenuItemClickListener { isSinglePlayer = true; isServer = true; isChessSameScreen = false; playerColor = "WHITE"; drawerLayout.closeDrawers(); startChessGame(true); updateUIForRole(); true }
+        sg.add("2 Giocatori (Stesso Schermo)").setOnMenuItemClickListener { isSinglePlayer = false; isServer = true; isChessSameScreen = true; playerColor = "WHITE"; drawerLayout.closeDrawers(); startChessGame(true); updateUIForRole(); true }
+
         menu.add("Esci").setOnMenuItemClickListener { finishAndRemoveTask(); exitProcess(0) }
+        if (currentGame == "Scacchi") chessCursorOnLeft = true
     }
 
     private fun getGatewayIp(): String { val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager; val ip = wm.dhcpInfo.gateway; return if (ip == 0) "192.168.43.1" else String.format("%d.%d.%d.%d", ip and 0xff, ip shr 8 and 0xff, ip shr 16 and 0xff, ip shr 24 and 0xff) }
 
     private fun updateUIForRole() {
         runOnUiThread {
-            drawerLayout.openDrawer(Gravity.LEFT)
+            setupNavigationDrawer()
+            showMainMenuButton()
         }
     }
 
@@ -410,9 +423,8 @@ class MainActivity : AppCompatActivity() {
         sunkShipsRects.clear()
         if (currentGame == null) {
             bottomBar.visibility = View.GONE
-            val isTV = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-            btnHamburger.visibility = if (isTV) View.GONE else View.VISIBLE
-            drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
+            showMainMenuButton()
+            drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, Gravity.LEFT)
         }
     }
 
@@ -473,7 +485,7 @@ class MainActivity : AppCompatActivity() {
     private fun makeAiMove() { Thread { val aiColor = if (playerColor == "WHITE") "BLACK" else "WHITE"; val bs = deepCopyBoard(chessBoard); val ms = getAllLegalMoves(aiColor, bs); if (ms.isEmpty()) return@Thread; val fm = when (chessDifficulty) { 0 -> ms.random(); 3 -> getBestMoveMinimax(1, aiColor); 4 -> getBestMoveMinimax(2, aiColor); 5 -> getBestMoveMinimax(3, aiColor); 6 -> getBestMoveMinimax(4, aiColor); 7 -> getBestMoveMinimax(5, aiColor); else -> { val sm = ms.map { m -> val f = m.first; val t = m.second; var s = 0; val tg = bs[t.first][t.second]; if (tg != null) s += when (tg.substring(2)) { "PAWN" -> 10; "KNIGHT" -> 30; "BISHOP" -> 30; "ROOK" -> 50; "QUEEN" -> 90; "KING" -> 900; else -> 0 }; if (chessDifficulty == 2) { s += t.first; val tp = bs[f.first][f.second]; val ot = bs[t.first][t.second]; bs[t.first][t.second] = tp; bs[f.first][f.second] = null; if (isKingInCheck(if (aiColor == "WHITE") "BLACK" else "WHITE", bs)) s += 15; bs[f.first][f.second] = tp; bs[t.first][t.second] = ot }; m to s }; val maxS = sm.maxOf { it.second }; sm.filter { it.second == maxS }.map { it.first }.random() } }; runOnUiThread { Handler(Looper.getMainLooper()).postDelayed({ if (currentGame == "Scacchi" && isSinglePlayer && currentTurnColor == aiColor) moveChessPiece(fm.first.first, fm.first.second, fm.second.first, fm.second.second, animate = true) }, 500) } }.start() }
 
     private fun handleNaviAiMove() { if (currentGame != "Navi" || !isSinglePlayer) return; var r: Int; var c: Int; do { r = (0..9).random(); c = (0..9).random() } while (opponentShots[r][c] != 0); val shipId = computerShips[r][c]; val hit = shipId > 0; opponentShots[r][c] = if (hit) 1 else 2; isNaviMyTurn = true; updateNaviStatus(); naviView?.invalidate(); if (hit && checkNaviGameOver(computerShips, opponentShots)) showGameOverNavi(false) }
-    private fun startNaviGame() { runOnUiThread { currentGame = "Navi"; clearAllGameViews(); myShips = Array(10) { IntArray(10) }; shipIdToSize.clear(); myShots = Array(10) { IntArray(10) }; opponentShots = Array(10) { IntArray(10) }; computerShips = Array(10) { IntArray(10) }; computerShipIdToSize.clear(); opponentSunkShips.clear(); sunkShipsRects.clear(); isNaviPlacing = true; currentShipIndex = 0; isHorizontal = true; isNaviMyTurn = isServer; if (isSinglePlayer) placeComputerShips(); mainLayout.post { naviStatusTextView = TextView(this@MainActivity).apply { setTextColor(Color.BLACK); textSize = 20f; gravity = Gravity.CENTER; val lp = ConstraintLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT); lp.topToTop = ConstraintLayout.LayoutParams.PARENT_ID; lp.topMargin = 10; layoutParams = lp; setPadding(20, 10, 20, 10) }; mainLayout.addView(naviStatusTextView); btnRotate = Button(this@MainActivity).apply { text = "Ruota: Orizzontale"; setOnClickListener { isHorizontal = !isHorizontal; text = if (isHorizontal) "Ruota: Orizzontale" else "Ruota: Verticale" }; val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT); layoutParams = lp; x = (screenWidth / 2f) - 150f; y = 120f }; mainLayout.addView(btnRotate); updateNaviStatus(); naviView = NaviView(this@MainActivity).apply { layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT) }; mainLayout.addView(naviView); bottomBar.visibility = View.GONE; btnHamburger.visibility = View.GONE } } }
+    private fun startNaviGame() { runOnUiThread { currentGame = "Navi"; clearAllGameViews(); myShips = Array(10) { IntArray(10) }; shipIdToSize.clear(); myShots = Array(10) { IntArray(10) }; opponentShots = Array(10) { IntArray(10) }; computerShips = Array(10) { IntArray(10) }; computerShipIdToSize.clear(); opponentSunkShips.clear(); sunkShipsRects.clear(); isNaviPlacing = true; currentShipIndex = 0; isHorizontal = true; isNaviMyTurn = isServer; if (isSinglePlayer) placeComputerShips(); mainLayout.post { naviStatusTextView = TextView(this@MainActivity).apply { setTextColor(Color.BLACK); textSize = 20f; gravity = Gravity.CENTER; val lp = ConstraintLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT); lp.topToTop = ConstraintLayout.LayoutParams.PARENT_ID; lp.topMargin = 10; layoutParams = lp; setPadding(20, 10, 20, 10) }; mainLayout.addView(naviStatusTextView); btnRotate = Button(this@MainActivity).apply { text = "Ruota: Orizzontale"; setOnClickListener { isHorizontal = !isHorizontal; text = if (isHorizontal) "Ruota: Orizzontale" else "Ruota: Verticale" }; val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT); layoutParams = lp; x = (screenWidth / 2f) - 150f; y = 120f }; mainLayout.addView(btnRotate); updateNaviStatus(); naviView = NaviView(this@MainActivity).apply { layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT) }; mainLayout.addView(naviView); bottomBar.visibility = View.GONE; setupNavigationDrawer(); showMainMenuButton() } } }
     private fun startChessReplay() { if (chessMoves.isEmpty() || isChessReplaying) return; isChessReplaying = true; val mt = chessMoves.toList(); initChessBoard(); whiteCaptured.clear(); blackCaptured.clear(); currentTurnColor = "WHITE"; whiteKingMoved = false; whiteRookA1Moved = false; whiteRookH1Moved = false; blackKingMoved = false; blackRookA8Moved = false; blackRookH8Moved = false; enPassantSquare = null; isChessGameOver = false; chessView?.invalidate(); val h = Handler(Looper.getMainLooper()); var i = 0; val r = object : Runnable { override fun run() { if (i < mt.size && currentGame == "Scacchi") { val l = mt[i]; if (l.contains(" -> ")) { val p = l.split(" -> ", " ("); if (p.size >= 2) { val fs = p[0].trim(); val ts = p[1].trim(); moveChessPiece(8 - (fs[1] - '0'), fs[0] - 'a', 8 - (ts[1] - '0'), ts[0] - 'a', animate = true) } }; i++; h.postDelayed(this, animDuration + 400L) } else { isChessReplaying = false } } }; h.postDelayed(r, 500) }
     private fun showLoadGameDialog() { val fs = mutableListOf<java.io.File>(); val ns = mutableListOf<String>(); listOf(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), getExternalFilesDir(null)).forEach { d -> d?.listFiles { _, n -> (n.startsWith("scacchi_") || n.startsWith("Matto_") || n.startsWith("Patta_")) && n.endsWith(".txt") }?.forEach { fs.add(it); ns.add(it.name) } }; if (fs.isEmpty()) return; AlertDialog.Builder(this).setTitle("Carica").setItems(ns.toTypedArray()) { _, w -> loadChessGameFromFile(fs[w]) }.show() }
     private fun loadChessGameFromFile(f: java.io.File) {
@@ -540,17 +552,6 @@ class MainActivity : AppCompatActivity() {
             "REPLAY" -> startChessReplay()
         }
     }
-    private fun setupChessControls() {
-        val menu = navView.menu; menu.clear()
-        menu.add("<< INDIETRO (Menu Principale)").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("BACK"); true }
-        menu.add("RICOMINCIA PARTITA").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("RICOMINCIA"); true }
-        menu.add("CARICA PARTITA").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("CARICA"); true }
-        menu.add("SALVA PARTITA").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("SALVA"); true }
-        menu.add("REPLAY MOSSE").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("REPLAY"); true }
-        menu.add("ESCI DAL GIOCO").setOnMenuItemClickListener { finishAndRemoveTask(); exitProcess(0) }
-        chessCursorOnLeft = true
-    }
-
     private fun handleNaviTouch(event: MotionEvent) { if (event.action != MotionEvent.ACTION_UP) return; val w = naviView?.width?.toFloat() ?: 0f; val h = naviView?.height?.toFloat() ?: 0f; val bs = (if (w < h) w else h) * 0.85f; val cs = bs / 10; val ox = (w - bs) / 2; val oy = (h - bs) / 2 + 100f; val col = ((event.x - ox) / cs).toInt(); val row = ((event.y - oy) / cs).toInt(); if (row in 0..9 && col in 0..9) { if (isNaviPlacing) { if (currentShipIndex < shipSizes.size) { val sz = shipSizes[currentShipIndex]; if (canPlaceShip(row, col, sz, isHorizontal, myShips)) { placeShip(row, col, sz, isHorizontal, myShips, shipIdToSize, currentShipIndex); currentShipIndex++; if (currentShipIndex >= shipSizes.size) { isNaviPlacing = false; if (isSinglePlayer && !isNaviMyTurn) Handler(Looper.getMainLooper()).postDelayed({ handleNaviAiMove() }, 1000) }; updateNaviStatus(); naviView?.invalidate() } } } else if (isNaviMyTurn) { if (myShots[row][col] == 0) { if (isSinglePlayer) { val sid = computerShips[row][col]; val hit = sid > 0; myShots[row][col] = if (hit) 1 else 2; if (hit && isShipSunk(sid, computerShips, myShots)) { opponentSunkShips.add(computerShipIdToSize[sid] ?: 0); getShipRect(sid, computerShips)?.let { sunkShipsRects.add(it) } }; isNaviMyTurn = false; updateNaviStatus(); naviView?.invalidate(); if (hit && checkNaviGameOver(computerShips, myShots)) showGameOverNavi(true) else Handler(Looper.getMainLooper()).postDelayed({ handleNaviAiMove() }, 1000) } else broadcast("NAVI_ATTACK:$row,$col;") } } } }
     private inner class NaviView(context: Context) : View(context) { private val p = Paint().apply { isAntiAlias = true; style = Paint.Style.FILL }; override fun onDraw(canvas: Canvas) { if (currentGame != "Navi") return; val w = width.toFloat(); val h = height.toFloat(); val bs = (if (w < h) w else h) * 0.85f; val cs = bs / 10; val ox = (w - bs) / 2; val oy = (h - bs) / 2 + 100f; var fcy = oy - 250f; val rs = opponentSunkShips.toMutableList(); p.color = Color.BLACK; p.textSize = 30f; canvas.drawText("FLOTTA NEMICA:", ox, fcy - 20f, p); listOf(4,3,2,1).zip(listOf(1,2,3,4)).forEach { (s,c) -> for (j in 0 until c) { val sk = rs.remove(s); p.color = if (sk) Color.RED else Color.GRAY; val sx = ox + j*(s*cs*0.35f+20f); for (i in 0 until s) canvas.drawRect(sx+i*cs*0.35f, fcy, sx+(i+1)*cs*0.35f-2, fcy+cs*0.35f, p) }; fcy += cs*0.35f+8f }; p.color = Color.LTGRAY; canvas.drawRect(ox, oy, ox+bs, oy+bs, p); p.style = Paint.Style.FILL; p.color = Color.argb(120, 255, 0, 0); for (r in sunkShipsRects) canvas.drawRect(ox+r.left*cs+4, oy+r.top*cs+4, ox+(r.right+1)*cs-4, oy+(r.bottom+1)*cs-4, p); p.color = Color.BLACK; p.style = Paint.Style.STROKE; for (i in 0..10) { canvas.drawLine(ox+i*cs, oy, ox+i*cs, oy+bs, p); canvas.drawLine(ox, oy+i*cs, ox+bs, oy+i*cs, p) }; p.style = Paint.Style.FILL; for (r in 0..9) for (c in 0..9) { if (isNaviPlacing && myShips[r][c] > 0) { p.color = Color.GREEN; canvas.drawRect(ox+c*cs+2, oy+r*cs+2, ox+(c+1)*cs-2, oy+(r+1)*cs-2, p) } else if (myShots[r][c] == 1) { p.color = Color.RED; canvas.drawCircle(ox+c*cs+cs/2, oy+r*cs+cs/2, cs/3, p) } else if (myShots[r][c] == 2) { p.color = Color.WHITE; canvas.drawCircle(ox+c*cs+cs/2, oy+r*cs+cs/2, cs/3, p) } }; val mz = bs*0.35f; val mc = mz/10; val mx = ox; val my = oy+bs+40f; p.color = Color.DKGRAY; canvas.drawRect(mx, my, mx+mz, my+mz, p); for (r in 0..9) for (c in 0..9) if (myShips[r][c] > 0) { p.color = if (opponentShots[r][c] == 1) Color.RED else Color.GREEN; canvas.drawRect(mx+c*mc+2, my+r*mc+2, mx+(c+1)*mc-2, my+(r+1)*mc-2, p) } else if (opponentShots[r][c] == 2) { p.color = Color.WHITE; canvas.drawCircle(mx+c*mc+mc/2, my+r*mc+mc/2, mc/3, p) } } }
     inner class ChessView(context: Context) : View(context) { private val p = Paint().apply { textAlign = Paint.Align.CENTER; isAntiAlias = true; isFakeBoldText = true }; override fun onDraw(canvas: Canvas) { if (currentGame != "Scacchi") return; val w = width.toFloat(); val h = height.toFloat(); val bs = if (w < h) w else h; val cs = bs / 8; val ox = (w - bs) / 2; val oy = (h - bs) / 2; for (r in 0 until 8) for (c in 0 until 8) { val ar = if (playerColor == "BLACK") 7 - r else r; val ac = if (playerColor == "BLACK") 7 - c else c; p.color = if ((r + c) % 2 == 0) Color.WHITE else Color.parseColor("#444444"); if (ar == selectedRow && ac == selectedCol) p.color = Color.YELLOW; canvas.drawRect(ox + c * cs, oy + r * cs, ox + (c + 1) * cs, oy + (r + 1) * cs, p); if (packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) && !chessCursorOnLeft && r == chessCursorRow && c == chessCursorCol) { val os = p.style; p.style = Paint.Style.STROKE; p.strokeWidth = 8f; p.color = Color.CYAN; canvas.drawRect(ox + c * cs + 4, oy + r * cs + 4, ox + (c + 1) * cs - 4, oy + (r + 1) * cs - 4, p); p.style = os } }; for (r in 0 until 8) for (c in 0 until 8) { val ar = if (playerColor == "BLACK") 7 - r else r; val ac = if (playerColor == "BLACK") 7 - c else c; if (isDragging && ar == selectedRow && ac == selectedCol) continue; chessBoard[ar][ac]?.let { drawPiece(canvas, it, ox + c * cs, oy + r * cs, cs) } }; if (isDragging && selectedRow in 0..7 && selectedCol in 0..7) chessBoard[selectedRow][selectedCol]?.let { drawPiece(canvas, it, dragX - cs / 2, dragY - cs / 2, cs) }; if (animProgress < 1f && animatingPiece != null) { val sc = if (playerColor == "BLACK") 7 - animStartCol else animStartCol; val sr = if (playerColor == "BLACK") 7 - animStartRow else animStartRow; val ec = if (playerColor == "BLACK") 7 - animEndCol else animEndCol; val er = if (playerColor == "BLACK") 7 - animEndRow else animEndRow; drawPiece(canvas, animatingPiece!!, (sc + (ec - sc) * animProgress) * cs + ox, (sr + (er - sr) * animProgress) * cs + oy, cs) }; if (animCapturedProgress < 1f && animatingCapturedPiece != null) drawPiece(canvas, animatingCapturedPiece!!, animCapturedStartX + (animCapturedTargetX - animCapturedStartX) * animCapturedProgress, animCapturedStartY + (animCapturedTargetY - animCapturedStartY) * animCapturedProgress, cs); if (w > h) { val cx = ox + bs + 20f; val csz = cs * 0.6f; whiteCaptured.forEachIndexed { i, pc -> drawPiece(canvas, pc, cx + (i % 3) * csz, oy + (i / 3) * csz, csz) }; val bsy = oy + bs / 2f; blackCaptured.forEachIndexed { i, pc -> drawPiece(canvas, pc, cx + (i % 3) * csz, bsy + (i / 3) * csz, csz) } } else { val cy = oy + bs + 50f; val csz = cs * 0.6f; whiteCaptured.forEachIndexed { i, pc -> drawPiece(canvas, pc, ox + (i % 8) * csz, cy + (i / 8) * csz, csz) }; val bsy = cy + csz * 2.5f; blackCaptured.forEachIndexed { i, pc -> drawPiece(canvas, pc, ox + (i % 8) * csz, bsy + (i / 8) * csz, csz) } } }
@@ -681,16 +682,16 @@ class MainActivity : AppCompatActivity() {
             initChessBoard(); whiteCaptured.clear(); blackCaptured.clear()
             currentTurnColor = "WHITE"; isChessGameOver = false; chessMoves.clear()
             mainLayout.post {
-                setupChessControls(); updateChessStatus()
+                setupNavigationDrawer(); updateChessStatus()
                 val isTV = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
                 chessCursorRow = 7; chessCursorCol = 4; chessCursorOnLeft = false
-                btnHamburger.visibility = if (isTV) View.GONE else View.VISIBLE
-                btnHamburger.isFocusable = !isTV; btnHamburger.isFocusableInTouchMode = !isTV
+                showMainMenuButton()
                 mainLayout.isFocusable = true; mainLayout.isFocusableInTouchMode = true
                 mainLayout.requestFocus()
                 chessView = ChessView(this@MainActivity).apply { layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT) }
                 mainLayout.addView(chessView); chessStatusTextView = TextView(this@MainActivity).apply { textSize = 20f; gravity = Gravity.CENTER; layoutParams = ConstraintLayout.LayoutParams(ConstraintLayout.LayoutParams.MATCH_PARENT, ConstraintLayout.LayoutParams.WRAP_CONTENT) }
                 mainLayout.addView(chessStatusTextView); bottomBar.visibility = View.GONE
+                showMainMenuButton()
                 drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, Gravity.LEFT)
                 drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, Gravity.RIGHT)
                 if (isSinglePlayer && playerColor == "BLACK") makeAiMove()

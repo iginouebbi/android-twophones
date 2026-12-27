@@ -12,18 +12,6 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
-        <ImageButton
-            android:id="@+id/btnHamburger"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_margin="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:src="@android:drawable/ic_menu_sort_by_size"
-            android:visibility="visible"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent" />
-
-
         <HorizontalScrollView
             android:id="@+id/bottomBar"
             android:layout_width="match_parent"
@@ -60,6 +48,22 @@
                     android:text="Scacchi" />
             </LinearLayout>
         </HorizontalScrollView>
+
+        <Button
+            android:id="@+id/btnMainMenu"
+            android:layout_width="128dp"
+            android:layout_height="72dp"
+            android:layout_margin="16dp"
+            android:contentDescription="Apri menu principale"
+            android:elevation="8dp"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:text="☰ MENU"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:visibility="visible"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
