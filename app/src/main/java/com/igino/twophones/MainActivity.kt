@@ -6,6 +6,7 @@ import android.bluetooth.*
 import android.content.*
 import android.content.pm.*
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.net.wifi.WifiManager
 import android.net.wifi.p2p.*
 import android.os.*
@@ -18,7 +19,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
 import androidx.drawerlayout.widget.DrawerLayout
-import com.google.android.material.navigation.NavigationView
 import java.io.IOException
 import java.net.*
 import java.util.*
@@ -63,8 +63,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var mainLayout: ConstraintLayout
     private lateinit var bottomBar: View
     private lateinit var drawerLayout: DrawerLayout
-    private lateinit var navView: NavigationView
+    private lateinit var menuScroll: ScrollView
+    private lateinit var menuPanel: LinearLayout
     private lateinit var btnMainMenu: Button
+    private var expandedMenuSection: String? = null
     private val connectedThreads = Collections.synchronizedList(mutableListOf<ThreadInterface>())
     private var serverThread: AcceptThread? = null
 
@@ -140,7 +142,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         mainLayout = findViewById(R.id.gameArea); bottomBar = findViewById(R.id.bottomBar); drawerLayout = findViewById(R.id.drawerLayout)
-        navView = findViewById(R.id.navView); btnMainMenu = findViewById(R.id.btnMainMenu)
+        menuScroll = findViewById(R.id.menuScroll); menuPanel = findViewById(R.id.menuPanel); btnMainMenu = findViewById(R.id.btnMainMenu)
         
         if (isTV) mainLayout.setBackgroundColor(Color.BLACK) else mainLayout.setBackgroundColor(Color.WHITE)
 
@@ -148,7 +150,7 @@ class MainActivity : AppCompatActivity() {
         drawerLayout.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
             override fun onDrawerOpened(drawerView: View) { 
                 if (currentGame == "Scacchi") { chessCursorOnLeft = true; chessView?.invalidate() }
-                navView.requestFocus()
+                menuPanel.requestFocus()
             }
             override fun onDrawerClosed(drawerView: View) { 
                 if (currentGame == "Scacchi") { 
@@ -161,6 +163,7 @@ class MainActivity : AppCompatActivity() {
         showMainMenuButton()
 
         btnMainMenu.setOnClickListener {
+            expandedMenuSection = if (currentGame == "Scacchi") "Scacchi" else "Giochi"
             setupNavigationDrawer()
             drawerLayout.openDrawer(Gravity.LEFT)
         }
@@ -256,32 +259,137 @@ class MainActivity : AppCompatActivity() {
         btnMainMenu.bringToFront()
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun roundedBackground(color: String, radiusDp: Int = 14): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(Color.parseColor(color))
+        }
+
+    private fun menuRow(label: String, danger: Boolean = false, action: () -> Unit): Button =
+        Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 17f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setTextColor(Color.parseColor(if (danger) "#FCA5A5" else "#F8FAFC"))
+            background = roundedBackground("#1E293B")
+            setPadding(dp(16), 0, dp(16), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)
+            ).apply { bottomMargin = dp(8) }
+            setOnClickListener {
+                drawerLayout.closeDrawers()
+                action()
+            }
+        }
+
+    private fun addMenuSection(
+        title: String,
+        icon: String,
+        items: List<Pair<String, () -> Unit>>
+    ) {
+        val expanded = expandedMenuSection == title
+        val header = Button(this).apply {
+            text = "$icon  $title        ${if (expanded) "▾" else "▸"}"
+            tag = "section-$title"
+            isAllCaps = false
+            textSize = 19f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setTextColor(Color.WHITE)
+            background = roundedBackground(if (expanded) "#2563EB" else "#334155")
+            setPadding(dp(16), 0, dp(16), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(60)
+            ).apply { topMargin = dp(12); bottomMargin = dp(8) }
+            setOnClickListener {
+                expandedMenuSection = if (expanded) "" else title
+                setupNavigationDrawer()
+                menuPanel.post {
+                    menuPanel.findViewWithTag<View>("section-$title")?.requestFocus()
+                }
+            }
+        }
+        menuPanel.addView(header)
+        if (expanded) {
+            items.forEach { (label, action) -> menuPanel.addView(menuRow(label, action = action)) }
+        }
+    }
+
     private fun setupNavigationDrawer() {
         showMainMenuButton()
-        navView.visibility = View.VISIBLE
-        val menu = navView.menu
-        menu.clear()
-
-        val gc = menu.addSubMenu("Collegamento")
-        gc.add("2 Giocatori (Bluetooth)").setOnMenuItemClickListener { isSinglePlayer = false; isWifiMode = false; drawerLayout.closeDrawers(); setupBluetooth(); updateUIForRole(); true }
-        gc.add("2 Giocatori (LAN)").setOnMenuItemClickListener { isSinglePlayer = false; isWifiMode = true; drawerLayout.closeDrawers(); if (wifiServerThread == null) { wifiServerThread = WifiServerThread(); wifiServerThread?.start() }; startLanDiscovery(); updateUIForRole(); true }
-
-        val gg = menu.addSubMenu("Giochi")
-        listOf("Navi", "Scacchi").forEach { name -> gg.add(name).setOnMenuItemClickListener { drawerLayout.closeDrawers(); if (isSinglePlayer) { when (name) { "Navi" -> startNaviGame(); "Scacchi" -> startChessGame(true) } } else broadcast("GAME_REQ:$name;"); true } }
-
-        val sg = menu.addSubMenu("Scacchi")
-        if (currentGame == "Scacchi") {
-            sg.add("<< INDIETRO (Schermata principale)").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("BACK"); true }
-            sg.add("RICOMINCIA PARTITA").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("RICOMINCIA"); true }
-            sg.add("CARICA PARTITA").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("CARICA"); true }
-            sg.add("SALVA PARTITA").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("SALVA"); true }
-            sg.add("REPLAY MOSSE").setOnMenuItemClickListener { drawerLayout.closeDrawers(); handleChessButtonClick("REPLAY"); true }
-            sg.add("ESCI DAL GIOCO").setOnMenuItemClickListener { finishAndRemoveTask(); exitProcess(0) }
+        menuScroll.visibility = View.VISIBLE
+        if (expandedMenuSection == null) {
+            expandedMenuSection = if (currentGame == "Scacchi") "Scacchi" else "Giochi"
         }
-        sg.add("Giocatore Singolo").setOnMenuItemClickListener { isSinglePlayer = true; isServer = true; isChessSameScreen = false; playerColor = "WHITE"; drawerLayout.closeDrawers(); startChessGame(true); updateUIForRole(); true }
-        sg.add("2 Giocatori (Stesso Schermo)").setOnMenuItemClickListener { isSinglePlayer = false; isServer = true; isChessSameScreen = true; playerColor = "WHITE"; drawerLayout.closeDrawers(); startChessGame(true); updateUIForRole(); true }
+        menuPanel.removeAllViews()
 
-        menu.add("Esci").setOnMenuItemClickListener { finishAndRemoveTask(); exitProcess(0) }
+        menuPanel.addView(TextView(this).apply {
+            text = "Two Phones"
+            textSize = 28f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+        menuPanel.addView(TextView(this).apply {
+            text = when (currentGame) {
+                "Scacchi" -> "♟  Partita di scacchi"
+                "Navi" -> "🚢  Battaglia navale"
+                else -> "Menu principale"
+            }
+            textSize = 15f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(2), 0, dp(8))
+        })
+
+        addMenuSection("Collegamento", "🔗", listOf(
+            "Bluetooth — 2 giocatori" to {
+                isSinglePlayer = false; isWifiMode = false; setupBluetooth(); updateUIForRole()
+            },
+            "LAN — 2 giocatori" to {
+                isSinglePlayer = false; isWifiMode = true
+                if (wifiServerThread == null) { wifiServerThread = WifiServerThread(); wifiServerThread?.start() }
+                startLanDiscovery(); updateUIForRole()
+            }
+        ))
+
+        addMenuSection("Giochi", "🎮", listOf("Navi", "Scacchi").map { name ->
+            (if (name == "Navi") "🚢  Navi" else "♟  Scacchi") to {
+                if (isSinglePlayer) {
+                    when (name) { "Navi" -> startNaviGame(); "Scacchi" -> startChessGame(true) }
+                } else broadcast("GAME_REQ:$name;")
+            }
+        })
+
+        val chessItems = mutableListOf<Pair<String, () -> Unit>>()
+        if (currentGame == "Scacchi") {
+            chessItems += "↻  Ricomincia partita" to { handleChessButtonClick("RICOMINCIA") }
+            chessItems += "📂  Carica partita" to { handleChessButtonClick("CARICA") }
+            chessItems += "💾  Salva partita" to { handleChessButtonClick("SALVA") }
+            chessItems += "▶  Replay mosse" to { handleChessButtonClick("REPLAY") }
+        }
+        chessItems += "👤  Giocatore singolo" to {
+            isSinglePlayer = true; isServer = true; isChessSameScreen = false; playerColor = "WHITE"
+            startChessGame(true); updateUIForRole()
+        }
+        chessItems += "👥  2 giocatori (stesso schermo)" to {
+            isSinglePlayer = false; isServer = true; isChessSameScreen = true; playerColor = "WHITE"
+            startChessGame(true); updateUIForRole()
+        }
+        addMenuSection("Scacchi", "♟", chessItems)
+
+        menuPanel.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#334155"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
+            ).apply { topMargin = dp(16); bottomMargin = dp(12) }
+        })
+        menuPanel.addView(menuRow("⏻  Esci dall'app", danger = true) {
+            finishAndRemoveTask(); exitProcess(0)
+        })
+
         if (currentGame == "Scacchi") chessCursorOnLeft = true
     }
 
