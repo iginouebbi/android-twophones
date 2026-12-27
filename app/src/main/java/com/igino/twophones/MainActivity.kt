@@ -25,6 +25,7 @@ import androidx.drawerlayout.widget.DrawerLayout
 import java.io.IOException
 import java.net.*
 import java.util.*
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.math.abs
 import kotlin.system.exitProcess
 
@@ -42,6 +43,9 @@ class MainActivity : AppCompatActivity() {
     private var wifiServerThread: WifiServerThread? = null
     @Volatile private var wifiServerSocket: ServerSocket? = null
     @Volatile private var lanPeerIp: String? = null
+    @Volatile private var currentLanThread: LanUdpThread? = null
+    @Volatile private var lanSessionId: String? = null
+    @Volatile private var lastLanSeqReceived = -1
     @Volatile private var udpReceiverRunning = false
     private val discoveredLanDevices = Collections.synchronizedMap(mutableMapOf<String, String>())
     private var udpDiscoveryThread: Thread? = null
@@ -582,26 +586,67 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    private fun sendUdpSync(ip: String, payload: String) {
+        try {
+            val socket = DatagramSocket()
+            val bytes = payload.toByteArray()
+            socket.send(DatagramPacket(bytes, bytes.size, InetAddress.getByName(ip), 8889))
+            socket.close()
+        } catch (e: Exception) {}
+    }
+
+    // UDP affidabile: un messaggio alla volta, con numero di sequenza,
+    // conferma (ACK) dal ricevitore e ritrasmissione se la conferma non arriva.
+    // Senza questo, un datagramma perso = mossa persa o vocale che non parte mai.
     private inner class LanUdpThread(private val peerIp: String) : ThreadInterface {
+        private val queue = LinkedBlockingQueue<String>()
+        @Volatile private var running = true
+        @Volatile private var ackedSeq = -1
+        private var nextSeq = 0
+        private val sender = Thread {
+            while (running) {
+                val text = try { queue.take() } catch (e: InterruptedException) { break }
+                val seq = ++nextSeq
+                var attempts = 0
+                while (running && ackedSeq < seq && attempts < 12) {
+                    sendUdpSync(peerIp, "MSG:$seq:$text")
+                    attempts++
+                    var waited = 0
+                    while (running && ackedSeq < seq && waited < 400) {
+                        try { Thread.sleep(20) } catch (e: InterruptedException) { break }
+                        waited += 20
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        fun onAck(seq: Int) { if (seq > ackedSeq) ackedSeq = seq }
+
         override fun write(b: ByteArray) {
             val text = String(b).trim()
             if (text.isEmpty()) return
-            sendUdp(peerIp, "MSG:$text")
+            queue.offer(text)
         }
-        override fun cancel() {}
+        override fun cancel() { running = false; sender.interrupt() }
     }
 
     private fun startUdpLanConnection(ip: String, initiator: Boolean) {
         lanPeerIp = ip
         isServer = !initiator
+        val thread = LanUdpThread(ip)
         synchronized(connectedThreads) {
+            connectedThreads.filterIsInstance<LanUdpThread>().forEach { it.cancel() }
             connectedThreads.removeAll { it is LanUdpThread }
-            connectedThreads.add(LanUdpThread(ip))
+            connectedThreads.add(thread)
         }
+        currentLanThread = thread
         if (initiator) {
+            val session = (System.currentTimeMillis() % 1000000000).toString()
+            lanSessionId = session
+            lastLanSeqReceived = -1
             Thread {
                 repeat(5) {
-                    sendUdp(ip, "HELLO")
+                    sendUdp(ip, "HELLO:$session")
                     try { Thread.sleep(600) } catch (e: Exception) {}
                 }
             }.start()
@@ -619,7 +664,7 @@ class MainActivity : AppCompatActivity() {
             s?.let { ds ->
                 ds.broadcast = true; ds.soTimeout = 3000; val bc = Thread {
                     try { val os = DatagramSocket(); os.broadcast = true; val msg = "DISCOVERY_REQ:${Build.MODEL}".toByteArray()
-                        while (!Thread.currentThread().isInterrupted && isWifiMode && currentGame == null) {
+                        while (!Thread.currentThread().isInterrupted && isWifiMode && currentGame == null && connectedThreads.isEmpty()) {
                             try { os.send(DatagramPacket(msg, msg.size, InetAddress.getByName("255.255.255.255"), 8889)) } catch(e:Exception){}
                             try {
                                 val ifs = NetworkInterface.getNetworkInterfaces()
@@ -647,18 +692,40 @@ class MainActivity : AppCompatActivity() {
                         else if (msg == "CONNECT_BACK" && connectedThreads.isEmpty()) {
                             startUdpLanConnection(ip, initiator = false)
                         }
-                        else if (msg == "HELLO") {
-                            val wasConnected = lanPeerIp == ip && connectedThreads.isNotEmpty()
-                            if (!wasConnected) startUdpLanConnection(ip, initiator = false)
+                        else if (msg == "HELLO" || msg.startsWith("HELLO:")) {
+                            val session = if (msg.startsWith("HELLO:")) msg.substring(6) else "legacy"
+                            if (session != lanSessionId) {
+                                // Nuova sessione: azzera la sequenza ricevuta,
+                                // altrimenti i primi messaggi verrebbero scartati come duplicati.
+                                lanSessionId = session
+                                lastLanSeqReceived = -1
+                                startUdpLanConnection(ip, initiator = false)
+                            }
                             sendUdp(ip, "HELLO_ACK")
+                        }
+                        else if (msg.startsWith("ACK:")) {
+                            msg.substring(4).toIntOrNull()?.let { currentLanThread?.onAck(it) }
                         }
                         else if (msg == "HELLO_ACK") {
                             // Collegamento UDP confermato dall'altro telefono.
                         }
                         else if (msg.startsWith("MSG:")) {
                             if (lanPeerIp == null) startUdpLanConnection(ip, initiator = false)
-                            msg.substring(4).split(";").forEach {
-                                if (it.trim().isNotEmpty()) processReceivedMessage(it.trim(), LanUdpThread(ip))
+                            val rest = msg.substring(4)
+                            val sep = rest.indexOf(':')
+                            val seq = if (sep > 0) rest.substring(0, sep).toIntOrNull() else null
+                            if (seq != null) {
+                                sendUdp(ip, "ACK:$seq")
+                                if (seq != lastLanSeqReceived) {
+                                    lastLanSeqReceived = seq
+                                    rest.substring(sep + 1).split(";").forEach {
+                                        if (it.trim().isNotEmpty()) processReceivedMessage(it.trim(), currentLanThread ?: LanUdpThread(ip))
+                                    }
+                                }
+                            } else {
+                                rest.split(";").forEach {
+                                    if (it.trim().isNotEmpty()) processReceivedMessage(it.trim(), currentLanThread ?: LanUdpThread(ip))
+                                }
                             }
                         }
                     } catch (e: Exception) {}
