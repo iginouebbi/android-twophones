@@ -316,7 +316,6 @@ class MainActivity : AppCompatActivity() {
             }
             isRecordingVoice = true
             btnMic.text = "🔴"
-            Toast.makeText(this, "Registrazione… rilascia per inviare", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             isRecordingVoice = false
             btnMic.text = "🎤"
