@@ -461,8 +461,11 @@ class MainActivity : AppCompatActivity() {
                 isSinglePlayer = false; isWifiMode = false; setupBluetooth(); updateUIForRole()
             },
             "LAN — 2 giocatori" to {
-                isSinglePlayer = false; isWifiMode = true
-                if (wifiServerThread == null) { wifiServerThread = WifiServerThread(); wifiServerThread?.start() }
+                isSinglePlayer = false; isWifiMode = true; isServer = false
+                if (wifiServerThread == null || wifiServerThread?.isAlive != true) {
+                    wifiServerThread = WifiServerThread(); wifiServerThread?.start()
+                }
+                Toast.makeText(this, "Ricerca dispositivi in rete…", Toast.LENGTH_SHORT).show()
                 startLanDiscovery(); updateUIForRole()
             }
         ))
@@ -543,6 +546,21 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("MissingPermission")
     private fun setupWifiP2p() { runOnUiThread { }; wifiP2pManager.discoverPeers(wifiChannel, object : WifiP2pManager.ActionListener { override fun onSuccess() {}; override fun onFailure(r: Int) {} }) }
 
+    private fun localIpAddresses(): Set<String> {
+        val result = mutableSetOf<String>()
+        try {
+            val ifs = NetworkInterface.getNetworkInterfaces()
+            while (ifs.hasMoreElements()) {
+                val i = ifs.nextElement()
+                if (i.isLoopback || !i.isUp) continue
+                for (ia in i.interfaceAddresses) {
+                    ia.address.hostAddress?.let { if (it.contains(".")) result.add(it) }
+                }
+            }
+        } catch (e: Exception) {}
+        return result
+    }
+
     private fun startLanDiscovery() {
         discoveredLanDevices.clear(); udpDiscoveryThread?.interrupt(); udpDiscoveryThread = Thread {
             val s = try { DatagramSocket(null).apply { reuseAddress = true; bind(InetSocketAddress(8889)) } } catch (e: Exception) { null }
@@ -557,7 +575,9 @@ class MainActivity : AppCompatActivity() {
                                     val i = ifs.nextElement(); if (i.isLoopback || !i.isUp) continue
                                     for (ia in i.interfaceAddresses) {
                                         val ad = ia.address.hostAddress; if (ad != null && ad.contains(".") && !ad.startsWith("127.")) {
-                                            val sn = ad.substringBeforeLast("."); for (idx in 1..254) { try { os.send(DatagramPacket(msg, msg.size, InetAddress.getByName("$sn.$idx"), 8889)) } catch (e: Exception) {} }
+                                            val sn = ad.substringBeforeLast(".")
+                                            try { os.send(DatagramPacket(msg, msg.size, InetAddress.getByName("$sn.255"), 8889)) } catch (e: Exception) {}
+                                            for (idx in 1..254) { try { os.send(DatagramPacket(msg, msg.size, InetAddress.getByName("$sn.$idx"), 8889)) } catch (e: Exception) {} }
                                         }
                                     }
                                 }
@@ -569,6 +589,7 @@ class MainActivity : AppCompatActivity() {
                 }; bc.start(); val buf = ByteArray(1024)
                 while (!Thread.currentThread().isInterrupted && isWifiMode && currentGame == null) {
                     try { val p = DatagramPacket(buf, buf.size); ds.receive(p); val msg = String(p.data, 0, p.length); val ip = p.address.hostAddress ?: ""
+                        if (ip in localIpAddresses()) continue
                         if (msg.startsWith("DISCOVERY_REQ:")) { discoveredLanDevices[ip] = msg.substring(14); val res = "DISCOVERY_RES:${Build.MODEL}".toByteArray(); ds.send(DatagramPacket(res, res.size, p.address, 8889)); refreshDeviceList() }
                         else if (msg.startsWith("DISCOVERY_RES:")) { discoveredLanDevices[ip] = msg.substring(14); refreshDeviceList() }
                     } catch (e: Exception) {}
@@ -577,44 +598,75 @@ class MainActivity : AppCompatActivity() {
         }; udpDiscoveryThread?.start()
     }
 
-    @SuppressLint("MissingPermission")
+    private var lastDeviceListSignature = ""
+
     private fun refreshDeviceList() {
-        if (!isWifiMode || currentGame != null || isServer) return
+        if (!isWifiMode || currentGame != null || connectedThreads.isNotEmpty()) return
         runOnUiThread {
-            val ns = mutableListOf<String>()
-            val acs = mutableListOf<() -> Unit>()
-            synchronized(discoveredLanDevices) {
-                discoveredLanDevices.forEach { (ip, n) ->
-                    ns.add("$n ($ip)")
-                    acs.add { isServer = false; WifiConnectThread(ip).start() }
+            val entries = synchronized(discoveredLanDevices) {
+                discoveredLanDevices.entries.map { it.key to it.value }
+            }
+            if (entries.isEmpty()) return@runOnUiThread
+            val signature = entries.joinToString("|") { "${it.second} (${it.first})" }
+            if (signature == lastDeviceListSignature && deviceListDialog?.isShowing == true) return@runOnUiThread
+            lastDeviceListSignature = signature
+            val labels = entries.map { "${it.second} (${it.first})" } + "Inserisci IP manualmente…"
+            deviceListDialog?.dismiss()
+            deviceListDialog = AlertDialog.Builder(this)
+                .setTitle("Dispositivi in Rete")
+                .setItems(labels.toTypedArray()) { _, pos ->
+                    if (pos < entries.size) {
+                        isServer = false
+                        WifiConnectThread(entries[pos].first).start()
+                    } else {
+                        val input = EditText(this).apply {
+                            hint = "Es. 192.168.1.50"
+                            inputType = android.text.InputType.TYPE_CLASS_PHONE
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("IP dell'altro telefono")
+                            .setView(input)
+                            .setPositiveButton("Collega") { _, _ ->
+                                val ip = input.text.toString().trim()
+                                if (ip.isNotEmpty()) { isServer = false; WifiConnectThread(ip).start() }
+                            }
+                            .setNegativeButton("Annulla", null)
+                            .show()
+                    }
                 }
-            }
-            val gw = getGatewayIp()
-            if (!discoveredLanDevices.containsKey(gw)) {
-                ns.add("Server Hotspot ($gw)")
-                acs.add { isServer = false; WifiConnectThread(gw).start() }
-            }
-            
-            val isFirstTime = deviceListDialog == null || !deviceListDialog!!.isShowing
-            if (isFirstTime) {
-                deviceListDialog = AlertDialog.Builder(this)
-                    .setTitle("Dispositivi in Rete")
-                    .setItems(ns.toTypedArray()) { _, pos -> if (pos < acs.size) acs[pos].invoke() }
-                    .setNegativeButton("Chiudi", null)
-                    .show()
-            } else {
-                // Aggiornamento dinamico non banale con setItems, ma mostriamo i nuovi risultati
-                // riaprendo il dialogo se necessario o semplicemente aspettando che l'utente lo riapra
-                // Per semplicità, se è già aperto lasciamo quello (UDP continua in background)
+                .setNegativeButton("Chiudi", null)
+                .show()
+        }
+    }
+
+    private inner class WifiServerThread : Thread() {
+        override fun run() {
+            var ss: ServerSocket? = null
+            try {
+                ss = ServerSocket(); ss.reuseAddress = true; ss.bind(InetSocketAddress(8888))
+                while (!isInterrupted) { val s = ss.accept(); manageWifiSocket(s, true) }
+            } catch (e: IOException) {
+                runOnUiThread { Toast.makeText(this@MainActivity, "Server LAN non avviato: ${e.message}", Toast.LENGTH_LONG).show() }
+            } finally { try { ss?.close() } catch (e: Exception) {} }
+        }
+    }
+    private inner class WifiConnectThread(val h: String) : Thread() {
+        override fun run() {
+            val s = Socket()
+            try {
+                s.reuseAddress = true
+                s.connect(InetSocketAddress(h, 8888), 5000)
+                manageWifiSocket(s, false)
+            } catch (e: IOException) {
+                runOnUiThread { Toast.makeText(this@MainActivity, "Collegamento fallito $h: ${e.message}", Toast.LENGTH_LONG).show() }
+                try { s.close() } catch (e2: Exception) {}
             }
         }
     }
 
-    private inner class WifiServerThread : Thread() { override fun run() { var ss: ServerSocket? = null; try { ss = ServerSocket(); ss.reuseAddress = true; ss.bind(InetSocketAddress(8888)); while (!isInterrupted) { val s = ss.accept(); manageWifiSocket(s, true) } } catch (e: IOException) {} finally { try { ss?.close() } catch (e: Exception) {} } } }
-    private inner class WifiConnectThread(val h: String) : Thread() { override fun run() { val s = Socket(); try { s.reuseAddress = true; s.connect(InetSocketAddress(h, 8888), 3000); manageWifiSocket(s, false) } catch (e: IOException) { runOnUiThread { Toast.makeText(this@MainActivity, "Fallito $h", Toast.LENGTH_LONG).show() }; try { s.close() } catch (e2: Exception) {} } } }
-
     private fun manageWifiSocket(s: Socket, a: Boolean) {
         isServer = a
+        udpDiscoveryThread?.interrupt()
         runOnUiThread {
             deviceListDialog?.dismiss()
             Toast.makeText(this, "WiFi OK!", Toast.LENGTH_SHORT).show()
