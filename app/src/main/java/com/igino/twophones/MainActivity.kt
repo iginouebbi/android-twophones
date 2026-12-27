@@ -41,6 +41,8 @@ class MainActivity : AppCompatActivity() {
     private var isWifiMode = false
     private var wifiServerThread: WifiServerThread? = null
     @Volatile private var wifiServerSocket: ServerSocket? = null
+    @Volatile private var lanPeerIp: String? = null
+    @Volatile private var udpReceiverRunning = false
     private val discoveredLanDevices = Collections.synchronizedMap(mutableMapOf<String, String>())
     private var udpDiscoveryThread: Thread? = null
 
@@ -337,7 +339,7 @@ class MainActivity : AppCompatActivity() {
                 val bytes = java.io.File(cacheDir, "voice_out.m4a").readBytes()
                 if (bytes.isEmpty()) return@Thread
                 val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                val chunks = encoded.chunked(8000)
+                val chunks = encoded.chunked(900)
                 broadcast("VOICE_START:${chunks.size};")
                 chunks.forEachIndexed { index, chunk -> broadcast("VOICE_CHUNK:$index:$chunk;") }
                 broadcast("VOICE_END;")
@@ -568,6 +570,49 @@ class MainActivity : AppCompatActivity() {
         wifiServerThread?.start()
     }
 
+
+    private fun sendUdp(ip: String, payload: String) {
+        Thread {
+            try {
+                val socket = DatagramSocket()
+                val bytes = payload.toByteArray()
+                socket.send(DatagramPacket(bytes, bytes.size, InetAddress.getByName(ip), 8889))
+                socket.close()
+            } catch (e: Exception) {}
+        }.start()
+    }
+
+    private inner class LanUdpThread(private val peerIp: String) : ThreadInterface {
+        override fun write(b: ByteArray) {
+            val text = String(b).trim()
+            if (text.isEmpty()) return
+            sendUdp(peerIp, "MSG:$text")
+        }
+        override fun cancel() {}
+    }
+
+    private fun startUdpLanConnection(ip: String, initiator: Boolean) {
+        lanPeerIp = ip
+        isServer = !initiator
+        synchronized(connectedThreads) {
+            connectedThreads.removeAll { it is LanUdpThread }
+            connectedThreads.add(LanUdpThread(ip))
+        }
+        if (initiator) {
+            Thread {
+                repeat(5) {
+                    sendUdp(ip, "HELLO")
+                    try { Thread.sleep(600) } catch (e: Exception) {}
+                }
+            }.start()
+        }
+        runOnUiThread {
+            deviceListDialog?.dismiss()
+            Toast.makeText(this, "WiFi OK!", Toast.LENGTH_SHORT).show()
+            updateUIForRole()
+        }
+    }
+
     private fun startLanDiscovery() {
         discoveredLanDevices.clear(); udpDiscoveryThread?.interrupt(); udpDiscoveryThread = Thread {
             val s = try { DatagramSocket(null).apply { reuseAddress = true; bind(InetSocketAddress(8889)) } } catch (e: Exception) { null }
@@ -593,15 +638,28 @@ class MainActivity : AppCompatActivity() {
                         }
                         os.close()
                     } catch (e: Exception) {}
-                }; bc.start(); val buf = ByteArray(1024)
-                while (!Thread.currentThread().isInterrupted && isWifiMode && currentGame == null) {
+                }; bc.start(); val buf = ByteArray(8192)
+                while (!Thread.currentThread().isInterrupted && isWifiMode) {
                     try { val p = DatagramPacket(buf, buf.size); ds.receive(p); val msg = String(p.data, 0, p.length); val ip = p.address.hostAddress ?: ""
                         if (ip in localIpAddresses()) continue
                         if (msg.startsWith("DISCOVERY_REQ:")) { discoveredLanDevices[ip] = msg.substring(14); val res = "DISCOVERY_RES:${Build.MODEL}".toByteArray(); ds.send(DatagramPacket(res, res.size, p.address, 8889)); refreshDeviceList() }
                         else if (msg.startsWith("DISCOVERY_RES:")) { discoveredLanDevices[ip] = msg.substring(14); refreshDeviceList() }
                         else if (msg == "CONNECT_BACK" && connectedThreads.isEmpty()) {
-                            // L'altro telefono non riesce a raggiungerci in TCP: proviamo noi verso di lui.
-                            WifiConnectThread(ip, allowReverse = false).start()
+                            startUdpLanConnection(ip, initiator = false)
+                        }
+                        else if (msg == "HELLO") {
+                            val wasConnected = lanPeerIp == ip && connectedThreads.isNotEmpty()
+                            if (!wasConnected) startUdpLanConnection(ip, initiator = false)
+                            sendUdp(ip, "HELLO_ACK")
+                        }
+                        else if (msg == "HELLO_ACK") {
+                            // Collegamento UDP confermato dall'altro telefono.
+                        }
+                        else if (msg.startsWith("MSG:")) {
+                            if (lanPeerIp == null) startUdpLanConnection(ip, initiator = false)
+                            msg.substring(4).split(";").forEach {
+                                if (it.trim().isNotEmpty()) processReceivedMessage(it.trim(), LanUdpThread(ip))
+                            }
                         }
                     } catch (e: Exception) {}
                 }; bc.interrupt(); ds.close()
@@ -627,8 +685,7 @@ class MainActivity : AppCompatActivity() {
                 .setTitle("Dispositivi in Rete")
                 .setItems(labels.toTypedArray()) { _, pos ->
                     if (pos < entries.size) {
-                        isServer = false
-                        WifiConnectThread(entries[pos].first).start()
+                        startUdpLanConnection(entries[pos].first, initiator = true)
                     } else {
                         val input = EditText(this).apply {
                             hint = "Es. 192.168.1.50"
@@ -639,7 +696,7 @@ class MainActivity : AppCompatActivity() {
                             .setView(input)
                             .setPositiveButton("Collega") { _, _ ->
                                 val ip = input.text.toString().trim()
-                                if (ip.isNotEmpty()) { isServer = false; WifiConnectThread(ip).start() }
+                                if (ip.isNotEmpty()) startUdpLanConnection(ip, initiator = true)
                             }
                             .setNegativeButton("Annulla", null)
                             .show()
