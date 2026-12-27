@@ -40,6 +40,7 @@ class MainActivity : AppCompatActivity() {
 
     private var isWifiMode = false
     private var wifiServerThread: WifiServerThread? = null
+    @Volatile private var wifiServerSocket: ServerSocket? = null
     private val discoveredLanDevices = Collections.synchronizedMap(mutableMapOf<String, String>())
     private var udpDiscoveryThread: Thread? = null
 
@@ -462,9 +463,7 @@ class MainActivity : AppCompatActivity() {
             },
             "LAN — 2 giocatori" to {
                 isSinglePlayer = false; isWifiMode = true; isServer = false
-                if (wifiServerThread == null || wifiServerThread?.isAlive != true) {
-                    wifiServerThread = WifiServerThread(); wifiServerThread?.start()
-                }
+                startWifiServer()
                 Toast.makeText(this, "Ricerca dispositivi in rete…", Toast.LENGTH_SHORT).show()
                 startLanDiscovery(); updateUIForRole()
             }
@@ -561,6 +560,14 @@ class MainActivity : AppCompatActivity() {
         return result
     }
 
+    private fun startWifiServer() {
+        try { wifiServerSocket?.close() } catch (e: Exception) {}
+        wifiServerSocket = null
+        wifiServerThread?.interrupt()
+        wifiServerThread = WifiServerThread()
+        wifiServerThread?.start()
+    }
+
     private fun startLanDiscovery() {
         discoveredLanDevices.clear(); udpDiscoveryThread?.interrupt(); udpDiscoveryThread = Thread {
             val s = try { DatagramSocket(null).apply { reuseAddress = true; bind(InetSocketAddress(8889)) } } catch (e: Exception) { null }
@@ -592,6 +599,10 @@ class MainActivity : AppCompatActivity() {
                         if (ip in localIpAddresses()) continue
                         if (msg.startsWith("DISCOVERY_REQ:")) { discoveredLanDevices[ip] = msg.substring(14); val res = "DISCOVERY_RES:${Build.MODEL}".toByteArray(); ds.send(DatagramPacket(res, res.size, p.address, 8889)); refreshDeviceList() }
                         else if (msg.startsWith("DISCOVERY_RES:")) { discoveredLanDevices[ip] = msg.substring(14); refreshDeviceList() }
+                        else if (msg == "CONNECT_BACK" && connectedThreads.isEmpty()) {
+                            // L'altro telefono non riesce a raggiungerci in TCP: proviamo noi verso di lui.
+                            WifiConnectThread(ip, allowReverse = false).start()
+                        }
                     } catch (e: Exception) {}
                 }; bc.interrupt(); ds.close()
             }
@@ -643,14 +654,14 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             var ss: ServerSocket? = null
             try {
-                ss = ServerSocket(); ss.reuseAddress = true; ss.bind(InetSocketAddress(8888))
+                ss = ServerSocket(); ss.reuseAddress = true; ss.bind(InetSocketAddress(8888)); wifiServerSocket = ss
                 while (!isInterrupted) { val s = ss.accept(); manageWifiSocket(s, true) }
             } catch (e: IOException) {
                 runOnUiThread { Toast.makeText(this@MainActivity, "Server LAN non avviato: ${e.message}", Toast.LENGTH_LONG).show() }
             } finally { try { ss?.close() } catch (e: Exception) {} }
         }
     }
-    private inner class WifiConnectThread(val h: String) : Thread() {
+    private inner class WifiConnectThread(val h: String, val allowReverse: Boolean = true) : Thread() {
         override fun run() {
             val s = Socket()
             try {
@@ -658,8 +669,22 @@ class MainActivity : AppCompatActivity() {
                 s.connect(InetSocketAddress(h, 8888), 5000)
                 manageWifiSocket(s, false)
             } catch (e: IOException) {
-                runOnUiThread { Toast.makeText(this@MainActivity, "Collegamento fallito $h: ${e.message}", Toast.LENGTH_LONG).show() }
                 try { s.close() } catch (e2: Exception) {}
+                if (allowReverse) {
+                    // TCP verso l'altro telefono bloccato/in timeout: chiedigli via UDP
+                    // di collegarsi lui a noi (il nostro server LAN è in ascolto).
+                    try {
+                        val udp = DatagramSocket()
+                        val msg = "CONNECT_BACK".toByteArray()
+                        udp.send(DatagramPacket(msg, msg.size, InetAddress.getByName(h), 8889))
+                        udp.close()
+                        runOnUiThread { Toast.makeText(this@MainActivity, "Provo collegamento inverso…", Toast.LENGTH_LONG).show() }
+                    } catch (e2: Exception) {
+                        runOnUiThread { Toast.makeText(this@MainActivity, "Collegamento fallito $h: ${e.message}", Toast.LENGTH_LONG).show() }
+                    }
+                } else {
+                    runOnUiThread { Toast.makeText(this@MainActivity, "Collegamento fallito $h: ${e.message}", Toast.LENGTH_LONG).show() }
+                }
             }
         }
     }
