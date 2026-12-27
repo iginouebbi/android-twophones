@@ -7,6 +7,9 @@ import android.content.*
 import android.content.pm.*
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.util.Base64
 import android.net.wifi.WifiManager
 import android.net.wifi.p2p.*
 import android.os.*
@@ -66,6 +69,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var menuScroll: ScrollView
     private lateinit var menuPanel: LinearLayout
     private lateinit var btnMainMenu: Button
+    private lateinit var btnMic: Button
+    private var voiceRecorder: MediaRecorder? = null
+    private var voicePlayer: MediaPlayer? = null
+    private var isRecordingVoice = false
+    private val incomingVoiceChunks = mutableMapOf<Int, String>()
+    private var incomingVoiceTotal = -1
+    private var incomingVoiceEnded = false
     private var expandedMenuSection: String? = null
     private val connectedThreads = Collections.synchronizedList(mutableListOf<ThreadInterface>())
     private var serverThread: AcceptThread? = null
@@ -142,7 +152,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         mainLayout = findViewById(R.id.gameArea); bottomBar = findViewById(R.id.bottomBar); drawerLayout = findViewById(R.id.drawerLayout)
-        menuScroll = findViewById(R.id.menuScroll); menuPanel = findViewById(R.id.menuPanel); btnMainMenu = findViewById(R.id.btnMainMenu)
+        menuScroll = findViewById(R.id.menuScroll); menuPanel = findViewById(R.id.menuPanel); btnMainMenu = findViewById(R.id.btnMainMenu); btnMic = findViewById(R.id.btnMic)
         
         if (isTV) mainLayout.setBackgroundColor(Color.BLACK) else mainLayout.setBackgroundColor(Color.WHITE)
 
@@ -166,6 +176,13 @@ class MainActivity : AppCompatActivity() {
             expandedMenuSection = if (currentGame == "Scacchi") "Scacchi" else "Giochi"
             setupNavigationDrawer()
             drawerLayout.openDrawer(Gravity.LEFT)
+        }
+        btnMic.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> { startVoiceRecording(); true }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { stopAndSendVoiceRecording(); true }
+                else -> false
+            }
         }
         findViewById<Button>(R.id.btnExit).setOnClickListener { finishAndRemoveTask(); exitProcess(0) }
 
@@ -257,6 +274,101 @@ class MainActivity : AppCompatActivity() {
         btnMainMenu.isFocusable = true
         btnMainMenu.isFocusableInTouchMode = true
         btnMainMenu.bringToFront()
+        btnMic.visibility = View.VISIBLE
+        btnMic.bringToFront()
+    }
+
+
+    private fun startVoiceRecording() {
+        if (isRecordingVoice) return
+        if (connectedThreads.isEmpty()) {
+            Toast.makeText(this, "Nessun giocatore collegato", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+            Toast.makeText(this, "Concedi il permesso microfono e riprova", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val file = java.io.File(cacheDir, "voice_out.m4a")
+            @Suppress("DEPRECATION")
+            voiceRecorder = MediaRecorder().apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(32000)
+                setAudioSamplingRate(22050)
+                setMaxDuration(30000)
+                setOutputFile(file.absolutePath)
+                setOnInfoListener { _, what, _ ->
+                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) stopAndSendVoiceRecording()
+                }
+                prepare()
+                start()
+            }
+            isRecordingVoice = true
+            btnMic.text = "🔴"
+            Toast.makeText(this, "Registrazione… rilascia per inviare", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            isRecordingVoice = false
+            btnMic.text = "🎤"
+            Toast.makeText(this, "Microfono non disponibile", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stopAndSendVoiceRecording() {
+        if (!isRecordingVoice) return
+        isRecordingVoice = false
+        btnMic.text = "🎤"
+        val recorder = voiceRecorder
+        voiceRecorder = null
+        try {
+            recorder?.stop()
+        } catch (e: Exception) {
+            recorder?.release()
+            Toast.makeText(this, "Messaggio troppo breve", Toast.LENGTH_SHORT).show()
+            return
+        }
+        recorder?.release()
+        Thread {
+            try {
+                val bytes = java.io.File(cacheDir, "voice_out.m4a").readBytes()
+                if (bytes.isEmpty()) return@Thread
+                val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val chunks = encoded.chunked(8000)
+                broadcast("VOICE_START:${chunks.size};")
+                chunks.forEachIndexed { index, chunk -> broadcast("VOICE_CHUNK:$index:$chunk;") }
+                broadcast("VOICE_END;")
+                runOnUiThread { Toast.makeText(this, "🎤 Messaggio vocale inviato", Toast.LENGTH_SHORT).show() }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "Invio vocale fallito", Toast.LENGTH_SHORT).show() }
+            }
+        }.start()
+    }
+
+    private fun playIncomingVoiceIfComplete() {
+        if (!incomingVoiceEnded || incomingVoiceTotal < 0) return
+        if (incomingVoiceChunks.size < incomingVoiceTotal) return
+        try {
+            val encoded = (0 until incomingVoiceTotal).joinToString("") { incomingVoiceChunks[it] ?: "" }
+            val bytes = Base64.decode(encoded, Base64.DEFAULT)
+            val file = java.io.File(cacheDir, "voice_in.m4a")
+            file.writeBytes(bytes)
+            voicePlayer?.release()
+            voicePlayer = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                setOnCompletionListener { it.release(); voicePlayer = null }
+                prepare()
+                start()
+            }
+            Toast.makeText(this, "🎤 Messaggio vocale", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Messaggio vocale non riproducibile", Toast.LENGTH_SHORT).show()
+        }
+        incomingVoiceChunks.clear()
+        incomingVoiceTotal = -1
+        incomingVoiceEnded = false
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -687,6 +799,23 @@ class MainActivity : AppCompatActivity() {
                 msg.startsWith("CHESS_COLOR:") -> { playerColor = msg.substring(12); updateChessStatus(); chessView?.invalidate() }
                 msg.startsWith("CHESS_MOVE:") -> { val c = msg.substring(11).split(","); moveChessPiece(c[0].toInt(), c[1].toInt(), c[2].toInt(), c[3].toInt(), animate = true) }
                 msg.startsWith("GAME_REQ:") -> showGameRequestDialog(msg.substring(9))
+                msg.startsWith("VOICE_START:") -> {
+                    incomingVoiceChunks.clear()
+                    incomingVoiceTotal = msg.substring(12).toIntOrNull() ?: -1
+                    incomingVoiceEnded = false
+                }
+                msg.startsWith("VOICE_CHUNK:") -> {
+                    val rest = msg.substring(12)
+                    val sep = rest.indexOf(':')
+                    if (sep > 0) {
+                        rest.substring(0, sep).toIntOrNull()?.let { incomingVoiceChunks[it] = rest.substring(sep + 1) }
+                    }
+                    playIncomingVoiceIfComplete()
+                }
+                msg == "VOICE_END" -> {
+                    incomingVoiceEnded = true
+                    playIncomingVoiceIfComplete()
+                }
             }
         } catch (e: Exception) {} } }
 
