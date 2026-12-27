@@ -664,69 +664,14 @@ class MainActivity : AppCompatActivity() {
     private inner class NaviView(context: Context) : View(context) { private val p = Paint().apply { isAntiAlias = true; style = Paint.Style.FILL }; override fun onDraw(canvas: Canvas) { if (currentGame != "Navi") return; val w = width.toFloat(); val h = height.toFloat(); val bs = (if (w < h) w else h) * 0.85f; val cs = bs / 10; val ox = (w - bs) / 2; val oy = (h - bs) / 2 + 100f; var fcy = oy - 250f; val rs = opponentSunkShips.toMutableList(); p.color = Color.BLACK; p.textSize = 30f; canvas.drawText("FLOTTA NEMICA:", ox, fcy - 20f, p); listOf(4,3,2,1).zip(listOf(1,2,3,4)).forEach { (s,c) -> for (j in 0 until c) { val sk = rs.remove(s); p.color = if (sk) Color.RED else Color.GRAY; val sx = ox + j*(s*cs*0.35f+20f); for (i in 0 until s) canvas.drawRect(sx+i*cs*0.35f, fcy, sx+(i+1)*cs*0.35f-2, fcy+cs*0.35f, p) }; fcy += cs*0.35f+8f }; p.color = Color.LTGRAY; canvas.drawRect(ox, oy, ox+bs, oy+bs, p); p.style = Paint.Style.FILL; p.color = Color.argb(120, 255, 0, 0); for (r in sunkShipsRects) canvas.drawRect(ox+r.left*cs+4, oy+r.top*cs+4, ox+(r.right+1)*cs-4, oy+(r.bottom+1)*cs-4, p); p.color = Color.BLACK; p.style = Paint.Style.STROKE; for (i in 0..10) { canvas.drawLine(ox+i*cs, oy, ox+i*cs, oy+bs, p); canvas.drawLine(ox, oy+i*cs, ox+bs, oy+i*cs, p) }; p.style = Paint.Style.FILL; for (r in 0..9) for (c in 0..9) { if (isNaviPlacing && myShips[r][c] > 0) { p.color = Color.GREEN; canvas.drawRect(ox+c*cs+2, oy+r*cs+2, ox+(c+1)*cs-2, oy+(r+1)*cs-2, p) } else if (myShots[r][c] == 1) { p.color = Color.RED; canvas.drawCircle(ox+c*cs+cs/2, oy+r*cs+cs/2, cs/3, p) } else if (myShots[r][c] == 2) { p.color = Color.WHITE; canvas.drawCircle(ox+c*cs+cs/2, oy+r*cs+cs/2, cs/3, p) } }; val mz = bs*0.35f; val mc = mz/10; val mx = ox; val my = oy+bs+40f; p.color = Color.DKGRAY; canvas.drawRect(mx, my, mx+mz, my+mz, p); for (r in 0..9) for (c in 0..9) if (myShips[r][c] > 0) { p.color = if (opponentShots[r][c] == 1) Color.RED else Color.GREEN; canvas.drawRect(mx+c*mc+2, my+r*mc+2, mx+(c+1)*mc-2, my+(r+1)*mc-2, p) } else if (opponentShots[r][c] == 2) { p.color = Color.WHITE; canvas.drawCircle(mx+c*mc+mc/2, my+r*mc+mc/2, mc/3, p) } } }
     inner class ChessView(context: Context) : View(context) { private val p = Paint().apply { textAlign = Paint.Align.CENTER; isAntiAlias = true; isFakeBoldText = true }; override fun onDraw(canvas: Canvas) { if (currentGame != "Scacchi") return; val w = width.toFloat(); val h = height.toFloat(); val bs = if (w < h) w else h; val cs = bs / 8; val ox = (w - bs) / 2; val oy = (h - bs) / 2; for (r in 0 until 8) for (c in 0 until 8) { val ar = if (playerColor == "BLACK") 7 - r else r; val ac = if (playerColor == "BLACK") 7 - c else c; p.color = if ((r + c) % 2 == 0) Color.WHITE else Color.parseColor("#444444"); if (ar == selectedRow && ac == selectedCol) p.color = Color.YELLOW; canvas.drawRect(ox + c * cs, oy + r * cs, ox + (c + 1) * cs, oy + (r + 1) * cs, p); if (packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) && !chessCursorOnLeft && r == chessCursorRow && c == chessCursorCol) { val os = p.style; p.style = Paint.Style.STROKE; p.strokeWidth = 8f; p.color = Color.CYAN; canvas.drawRect(ox + c * cs + 4, oy + r * cs + 4, ox + (c + 1) * cs - 4, oy + (r + 1) * cs - 4, p); p.style = os } }; for (r in 0 until 8) for (c in 0 until 8) { val ar = if (playerColor == "BLACK") 7 - r else r; val ac = if (playerColor == "BLACK") 7 - c else c; if (isDragging && ar == selectedRow && ac == selectedCol) continue; chessBoard[ar][ac]?.let { drawPiece(canvas, it, ox + c * cs, oy + r * cs, cs) } }; if (isDragging && selectedRow in 0..7 && selectedCol in 0..7) chessBoard[selectedRow][selectedCol]?.let { drawPiece(canvas, it, dragX - cs / 2, dragY - cs / 2, cs) }; if (animProgress < 1f && animatingPiece != null) { val sc = if (playerColor == "BLACK") 7 - animStartCol else animStartCol; val sr = if (playerColor == "BLACK") 7 - animStartRow else animStartRow; val ec = if (playerColor == "BLACK") 7 - animEndCol else animEndCol; val er = if (playerColor == "BLACK") 7 - animEndRow else animEndRow; drawPiece(canvas, animatingPiece!!, (sc + (ec - sc) * animProgress) * cs + ox, (sr + (er - sr) * animProgress) * cs + oy, cs) }; if (animCapturedProgress < 1f && animatingCapturedPiece != null) drawPiece(canvas, animatingCapturedPiece!!, animCapturedStartX + (animCapturedTargetX - animCapturedStartX) * animCapturedProgress, animCapturedStartY + (animCapturedTargetY - animCapturedStartY) * animCapturedProgress, cs); if (w > h) { val cx = ox + bs + 20f; val csz = cs * 0.6f; whiteCaptured.forEachIndexed { i, pc -> drawPiece(canvas, pc, cx + (i % 3) * csz, oy + (i / 3) * csz, csz) }; val bsy = oy + bs / 2f; blackCaptured.forEachIndexed { i, pc -> drawPiece(canvas, pc, cx + (i % 3) * csz, bsy + (i / 3) * csz, csz) } } else { val cy = oy + bs + 50f; val csz = cs * 0.6f; whiteCaptured.forEachIndexed { i, pc -> drawPiece(canvas, pc, ox + (i % 8) * csz, cy + (i / 8) * csz, csz) }; val bsy = cy + csz * 2.5f; blackCaptured.forEachIndexed { i, pc -> drawPiece(canvas, pc, ox + (i % 8) * csz, bsy + (i / 8) * csz, csz) } } }
         private fun drawPiece(canvas: Canvas, pc: String, x: Float, y: Float, sz: Float) {
-            val white = pc.startsWith("W")
-            val fill = if (white) Color.WHITE else Color.BLACK
-            val line = if (white) Color.BLACK else Color.WHITE
-            fun px(u: Float) = x + u * sz
-            fun py(v: Float) = y + v * sz
-            fun poly(vararg pts: Float): Path {
-                val path = Path()
-                path.moveTo(px(pts[0]), py(pts[1]))
-                var k = 2
-                while (k < pts.size) { path.lineTo(px(pts[k]), py(pts[k + 1])); k += 2 }
-                path.close()
-                return path
-            }
-            fun shape(path: Path) {
-                p.style = Paint.Style.FILL; p.color = fill; canvas.drawPath(path, p)
-                p.style = Paint.Style.STROKE; p.strokeWidth = sz * 0.035f; p.color = line; canvas.drawPath(path, p)
-                p.style = Paint.Style.FILL
-            }
-            fun circle(u: Float, v: Float, r: Float) {
-                p.style = Paint.Style.FILL; p.color = fill; canvas.drawCircle(px(u), py(v), r * sz, p)
-                p.style = Paint.Style.STROKE; p.strokeWidth = sz * 0.035f; p.color = line; canvas.drawCircle(px(u), py(v), r * sz, p)
-                p.style = Paint.Style.FILL
-            }
-            fun base() {
-                shape(poly(0.36f, 0.62f, 0.64f, 0.62f, 0.70f, 0.82f, 0.30f, 0.82f))
-                shape(poly(0.25f, 0.82f, 0.75f, 0.82f, 0.75f, 0.91f, 0.25f, 0.91f))
-            }
-            when (pc.substring(2)) {
-                "PAWN" -> {
-                    circle(0.50f, 0.30f, 0.16f)
-                    shape(poly(0.34f, 0.47f, 0.66f, 0.47f, 0.66f, 0.56f, 0.34f, 0.56f))
-                    shape(poly(0.38f, 0.56f, 0.62f, 0.56f, 0.70f, 0.82f, 0.30f, 0.82f))
-                    shape(poly(0.25f, 0.82f, 0.75f, 0.82f, 0.75f, 0.91f, 0.25f, 0.91f))
-                }
-                "ROOK" -> {
-                    shape(poly(0.27f, 0.16f, 0.40f, 0.16f, 0.40f, 0.29f, 0.46f, 0.29f, 0.46f, 0.16f, 0.54f, 0.16f, 0.54f, 0.29f, 0.60f, 0.29f, 0.60f, 0.16f, 0.73f, 0.16f, 0.73f, 0.42f, 0.27f, 0.42f))
-                    shape(poly(0.33f, 0.42f, 0.67f, 0.42f, 0.67f, 0.52f, 0.33f, 0.52f))
-                    base()
-                }
-                "KNIGHT" -> {
-                    shape(poly(0.28f, 0.91f, 0.28f, 0.64f, 0.37f, 0.45f, 0.28f, 0.29f, 0.41f, 0.14f, 0.52f, 0.23f, 0.69f, 0.34f, 0.75f, 0.53f, 0.61f, 0.57f, 0.57f, 0.45f, 0.50f, 0.59f, 0.55f, 0.91f))
-                    p.color = line; canvas.drawCircle(px(0.47f), py(0.33f), sz * 0.035f, p)
-                }
-                "BISHOP" -> {
-                    circle(0.50f, 0.13f, 0.06f)
-                    shape(poly(0.50f, 0.18f, 0.67f, 0.36f, 0.64f, 0.58f, 0.36f, 0.58f, 0.33f, 0.36f))
-                    p.style = Paint.Style.STROKE; p.strokeWidth = sz * 0.04f; p.color = line
-                    canvas.drawLine(px(0.42f), py(0.30f), px(0.58f), py(0.46f), p)
-                    p.style = Paint.Style.FILL
-                    shape(poly(0.33f, 0.58f, 0.67f, 0.58f, 0.67f, 0.66f, 0.33f, 0.66f))
-                    base()
-                }
-                "QUEEN" -> {
-                    circle(0.21f, 0.24f, 0.055f); circle(0.36f, 0.18f, 0.055f); circle(0.50f, 0.15f, 0.055f); circle(0.64f, 0.18f, 0.055f); circle(0.79f, 0.24f, 0.055f)
-                    shape(poly(0.21f, 0.28f, 0.34f, 0.50f, 0.42f, 0.23f, 0.50f, 0.47f, 0.58f, 0.23f, 0.66f, 0.50f, 0.79f, 0.28f, 0.72f, 0.62f, 0.28f, 0.62f))
-                    base()
-                }
-                "KING" -> {
-                    shape(poly(0.465f, 0.08f, 0.535f, 0.08f, 0.535f, 0.14f, 0.59f, 0.14f, 0.59f, 0.20f, 0.535f, 0.20f, 0.535f, 0.28f, 0.465f, 0.28f, 0.465f, 0.20f, 0.41f, 0.20f, 0.41f, 0.14f, 0.465f, 0.14f))
-                    shape(poly(0.27f, 0.32f, 0.40f, 0.51f, 0.50f, 0.29f, 0.60f, 0.51f, 0.73f, 0.32f, 0.70f, 0.62f, 0.30f, 0.62f))
-                    base()
-                }
-            }
+            val bitmap = ChessPieces.bitmap(pc) ?: return
+            val height = sz * 0.94f
+            val width = height * bitmap.width / bitmap.height
+            val left = x + (sz - width) / 2f
+            val top = y + sz - height - sz * 0.02f
+            p.style = Paint.Style.FILL
+            p.isFilterBitmap = true
+            canvas.drawBitmap(bitmap, null, RectF(left, top, left + width, top + height), p)
         }
     }
 

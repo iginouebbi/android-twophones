@@ -17,3 +17,8 @@
 1. Open the project in **Android Studio**.
 2. Sync the project with Gradle files (`File > Sync Project with Gradle Files`).
 3. Connect an Android device or start an emulator and run the `:app` module.
+
+
+## Chess piece images
+
+Wooden Staunton piece renders by [clarkerubber/Staunton-Pieces](https://github.com/clarkerubber/Staunton-Pieces/tree/master/Renders/Wood/MaxRes), MIT License (Copyright (c) 2014 clarkerubber).
